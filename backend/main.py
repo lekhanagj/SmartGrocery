@@ -7,6 +7,7 @@ from datetime import date, timedelta
 from typing import Optional
 import models
 import json
+import re # Added for the safety net
 from database import SessionLocal, engine
 
 models.Base.metadata.create_all(bind=engine)
@@ -15,7 +16,7 @@ app = FastAPI(title="SmartGrocery AI")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=["http://localhost:5173", "http://localhost:5174"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -36,11 +37,19 @@ class GroceryCreate(BaseModel):
     purchase_date: Optional[date] = None
     expiry_date: date
 
+class ChatMessage(BaseModel):
+    role: str
+    text: str
+
 class ChatRequest(BaseModel):
-    message: str    
+    message: str
+    history: list[ChatMessage] = []
 
 # ---------- Helpers ----------
-def classify_expiry(expiry_date: date) -> str:
+def classify_expiry(quantity: float, expiry_date: date) -> str:
+    if quantity <= 0:
+        return "out_of_stock"
+        
     delta = (expiry_date - date.today()).days
     if delta < 0:
         return "expired"
@@ -59,7 +68,7 @@ def to_response(g: models.Grocery) -> dict:
         "category": g.category,
         "purchase_date": g.purchase_date,
         "expiry_date": g.expiry_date,
-        "status": classify_expiry(g.expiry_date),
+        "status": classify_expiry(g.quantity, g.expiry_date),
     }
 
 # ---------- Routes ----------
@@ -69,6 +78,18 @@ def root():
 
 @app.post("/groceries/")
 def add_grocery(item: GroceryCreate, db: Session = Depends(get_db)):
+    existing_item = db.query(models.Grocery).filter(
+        models.Grocery.name.ilike(item.name)
+    ).first()
+
+    if existing_item:
+        existing_item.quantity += item.quantity
+        existing_item.expiry_date = item.expiry_date
+        existing_item.unit = item.unit
+        db.commit()
+        db.refresh(existing_item)
+        return to_response(existing_item)
+    
     db_item = models.Grocery(**item.model_dump())
     db.add(db_item)
     db.commit()
@@ -80,14 +101,14 @@ def list_groceries(db: Session = Depends(get_db)):
     items = db.query(models.Grocery).all()
     return [to_response(i) for i in items]
 
-@app.delete("/groceries/{item_id}")
-def delete_grocery(item_id: int, db: Session = Depends(get_db)):
+@app.put("/groceries/{item_id}/empty")
+def empty_grocery(item_id: int, db: Session = Depends(get_db)):
     item = db.query(models.Grocery).filter(models.Grocery.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="Item not found")
-    db.delete(item)
+    item.quantity = 0.0
     db.commit()
-    return {"deleted": item_id}
+    return to_response(item)
 
 # ---------- Consume Endpoint ----------
 class ConsumeItem(BaseModel):
@@ -113,17 +134,18 @@ def consume_groceries(req: ConsumeRequest, db: Session = Depends(get_db)):
     db.commit()
     return {"status": "success", "updated": updated_items}
 
-# ---------- AI Chat (Ollama + Qwen2.5) ----------
+# ---------- AI Chat ----------
 OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "qwen2.5:3b-instruct"
+OLLAMA_MODEL = "qwen2.5:7b-instruct"
 
 def build_inventory_context(db: Session) -> str:
-    items = db.query(models.Grocery).all()
+    # Only show items that are actually in stock
+    items = db.query(models.Grocery).filter(models.Grocery.quantity > 0).all()
     if not items:
-        return "The pantry is currently empty."
+        return "The pantry is currently empty (all items are out of stock)."
     lines = []
     for g in items:
-        status = classify_expiry(g.expiry_date)
+        status = classify_expiry(g.quantity, g.expiry_date)
         lines.append(
             f"- {g.name}: {g.quantity}{g.unit}, "
             f"expires {g.expiry_date} ({status})"
@@ -146,7 +168,7 @@ def get_expiring_items(db: Session, within_days: int = 5) -> list:
             "quantity": g.quantity,
             "unit": g.unit,
             "expiry_date": g.expiry_date.isoformat(),
-            "status": classify_expiry(g.expiry_date),
+            "status": classify_expiry(g.quantity, g.expiry_date),
         }
         for g in items
     ]
@@ -162,8 +184,15 @@ async def ai_chat(req: ChatRequest, db: Session = Depends(get_db)):
         or "No items are expiring in the next 5 days."
     )
 
-    prompt = f"""You are SmartGrocery, a helpful pantry assistant.
-You MUST answer using ONLY the inventory data below. Do not invent items.
+    # Format history
+    history_text = ""
+    if req.history:
+        history_text = "\nPREVIOUS CONVERSATION:\n" + "\n".join(
+            [f"{msg.role.upper()}: {msg.text}" for msg in req.history]
+        )
+
+    prompt = f"""You are SmartGrocery, a helpful pantry chef.
+You MUST answer using the inventory data below.
 
 FULL INVENTORY:
 {inventory}
@@ -172,19 +201,23 @@ ITEMS EXPIRING WITHIN 5 DAYS:
 {expiring_text}
 
 USER QUESTION: {req.message}
+{history_text}
 
-Rules for your answer:
-1. Answer in 3-6 short sentences.
-2. Do NOT re-list the expiring items — they are already displayed in a table.
-3. Focus on cooking suggestions and practical advice.
-4. You MUST return a JSON object with two keys: "suggestion" (your text response) and "consumed_items" (a list of items and quantities needed for the recipe). If no recipe is suggested, "consumed_items" should be [].
+STRICT RULES:
+1. If the user asks what to cook, suggest ONE specific recipe (e.g., "Spinach and Tomato Frittata").
+2. The recipe MUST use the expiring items. You may also assume the user has basic pantry staples (salt, pepper, oil, water, flour, sugar, pasta, rice) even if they aren't listed. DO NOT assume they have specialty items (meat, cheese, specific vegetables) unless listed.
+3. Provide a brief 3-step preparation guide for the recipe.
+4. If the user asks about an item not in the inventory, say "You are out of [item]."
+5. If the user says "how to prepare that" or asks a follow-up, use the context of your previous suggestion.
+6. Return a JSON object with two keys: "suggestion" (your response with the recipe and steps) and "consumed_items" (a list of the main inventory items used). The "quantity" MUST be a pure number (float/int). Do NOT include units like 'cup' or 'pcs' in the quantity field.
 
 Example JSON format:
 {{
-  "suggestion": "You can make a spinach omelet using 2 eggs and 100g of spinach.",
+  "suggestion": "You can make a Spinach and Tomato Frittata! Here is how to prepare it:\\n1. Whisk 6 eggs with salt and pepper.\\n2. Sauté the spinach and tomatoes in a pan with oil.\\n3. Pour the eggs over the vegetables and cook until set.",
   "consumed_items": [
-    {{"name": "Eggs", "quantity": 2}},
-    {{"name": "Spinach", "quantity": 100}}
+    {{"name": "Eggs", "quantity": 6}},
+    {{"name": "Spinach", "quantity": 100}},
+    {{"name": "Tomatoes", "quantity": 2}}
   ]
 }}
 """
@@ -212,7 +245,25 @@ Example JSON format:
         try:
             parsed = json.loads(raw_response)
             suggestion = parsed.get("suggestion", raw_response)
-            consumed = parsed.get("consumed_items", [])
+            raw_consumed = parsed.get("consumed_items", [])
+            
+            # --- PYTHON SAFETY NET ---
+            # Force the quantity to be a float, stripping out any text units like "1.0cup"
+            cleaned_consumed = []
+            for item in raw_consumed:
+                try:
+                    qty_str = str(item.get("quantity", 0))
+                    qty_match = re.findall(r"[-+]?(?:\d*\.*\d+)", qty_str)
+                    qty_float = float(qty_match[0]) if qty_match else 0.0
+                    
+                    cleaned_consumed.append({
+                        "name": item.get("name", "Unknown"),
+                        "quantity": qty_float
+                    })
+                except Exception:
+                    pass # Skip invalid items
+            consumed = cleaned_consumed
+            
         except json.JSONDecodeError:
             suggestion = raw_response
             consumed = []
@@ -241,11 +292,12 @@ async def generate_shopping_list(db: Session = Depends(get_db)):
 
     items_text = "\n".join([f"- {i.name} (currently {i.quantity} {i.unit})" for i in low_stock_items])
 
-    prompt = f"""You are SmartGrocery, a helpful pantry assistant.
+    prompt = f"""You are SmartGrocery, a strict pantry assistant.
 The user needs to go grocery shopping. Here are the items that are currently out of stock or running very low:
 {items_text}
 
 Write a short, encouraging 2-sentence message to the user about their shopping list.
+STRICT RULE: Do NOT invent any items that are not on the list above.
 Return ONLY a raw JSON object with one key: "message".
 Example:
 {{"message": "Looks like you're almost out of milk! Grab some on your next trip to the store."}}
@@ -276,7 +328,7 @@ Example:
         return {
             "shopping_list": ai_message,
             "items": [
-                {"name": i.name, "current_quantity": i.quantity, "unit": i.unit, "status": classify_expiry(i.expiry_date)}
+                {"name": i.name, "current_quantity": i.quantity, "unit": i.unit, "status": classify_expiry(i.quantity, i.expiry_date)}
                 for i in low_stock_items
             ]
         }

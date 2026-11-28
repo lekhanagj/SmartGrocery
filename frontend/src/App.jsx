@@ -1,14 +1,19 @@
 import { useState, useEffect } from "react";
 import axios from "axios";
+import { Chart as ChartJS, ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement } from 'chart.js';
+import { Pie, Bar } from 'react-chartjs-2';
+
+ChartJS.register(ArcElement, Tooltip, Legend, CategoryScale, LinearScale, BarElement);
 
 const API = "http://127.0.0.1:8000";
 
 // ---- status → colour map ----
 const STATUS_STYLE = {
-  urgent:  { bg: "#fde2e1", border: "#e53935", text: "#b71c1c", label: "🔴 URGENT"  },
-  soon:    { bg: "#fff3e0", border: "#fb8c00", text: "#e65100", label: "🟠 SOON"    },
-  fresh:   { bg: "#e8f5e9", border: "#43a047", text: "#1b5e20", label: "🟢 FRESH"   },
-  expired: { bg: "#eceff1", border: "#546e7a", text: "#263238", label: "⚫ EXPIRED" },
+  urgent:       { bg: "#fde2e1", border: "#e53935", text: "#b71c1c", label: "🔴 URGENT"  },
+  soon:         { bg: "#fff3e0", border: "#fb8c00", text: "#e65100", label: "🟠 SOON"    },
+  fresh:        { bg: "#e8f5e9", border: "#43a047", text: "#1b5e20", label: "🟢 FRESH"   },
+  expired:      { bg: "#eceff1", border: "#546e7a", text: "#263238", label: "⚫ EXPIRED" },
+  out_of_stock: { bg: "#f5f5f5", border: "#9e9e9e", text: "#616161", label: "⚪ OUT OF STOCK" },
 };
 
 function StatusBadge({ status }) {
@@ -82,10 +87,18 @@ function ChatPage() {
     if (!message.trim() || loading) return;
     const userMsg = message.trim();
     setMessage("");
-    setThread(t => [...t, { role: "user", text: userMsg }]);
+    
+    const newThread = [...thread, { role: "user", text: userMsg }];
+    setThread(newThread);
     setLoading(true);
+
     try {
-      const res = await axios.post(`${API}/ai/chat/`, { message: userMsg }, { timeout: 120000 });
+      const history = newThread.slice(-5).map(m => ({ role: m.role, text: m.text }));
+
+      const res = await axios.post(`${API}/ai/chat/`, { 
+        message: userMsg, history: history 
+      }, { timeout: 120000 });
+
       setThread(t => [...t, {
         role: "ai",
         text: res.data.ai_suggestion,
@@ -122,8 +135,7 @@ function ChatPage() {
         {thread.map((m, i) => (
           <div key={i} style={{ textAlign: m.role === "user" ? "right" : "left", margin: "8px 0" }}>
             <div style={{
-              display: "inline-block",
-              background: m.role === "user" ? "#d1f2d1" : "#f5f5f5",
+              display: "inline-block", background: m.role === "user" ? "#d1f2d1" : "#f5f5f5",
               padding: 10, borderRadius: 8, maxWidth: "80%", textAlign: "left",
             }}>
               {m.role === "ai" && m.expiring && m.expiring.length > 0 && (
@@ -237,10 +249,40 @@ function Dashboard({ items }) {
   const urgent = items.filter(i => i.status === "urgent").length;
   const soon = items.filter(i => i.status === "soon").length;
   const fresh = items.filter(i => i.status === "fresh").length;
+  const expired = items.filter(i => i.status === "expired").length;
+  const outOfStock = items.filter(i => i.status === "out_of_stock").length;
+
+  // Pie Chart Data
+  const pieData = {
+    labels: ['🔴 Urgent', '🟠 Soon', '🟢 Fresh', '⚫ Expired', '⚪ Out of Stock'],
+    datasets: [{
+      data: [urgent, soon, fresh, expired, outOfStock],
+      backgroundColor: ['#e53935', '#fb8c00', '#43a047', '#546e7a', '#9e9e9e'],
+      borderWidth: 1,
+    }],
+  };
+
+  // Bar Chart Data
+  const sortedItems = [...items].sort((a, b) => b.quantity - a.quantity).slice(0, 8);
+  const barData = {
+    labels: sortedItems.map(i => i.name),
+    datasets: [{
+      label: 'Quantity in Stock',
+      data: sortedItems.map(i => i.quantity),
+      backgroundColor: '#1e88e5',
+      borderRadius: 6,
+    }],
+  };
+
+  const pieOptions = { plugins: { legend: { position: 'bottom' } }, maintainAspectRatio: false };
+  const barOptions = { plugins: { legend: { display: false } }, maintainAspectRatio: false, scales: { y: { beginAtZero: true } } };
+
   return (
     <div>
       <h2>📊 Dashboard</h2>
-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+      
+      {/* Stat Cards */}
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", marginBottom: 30 }}>
         {[
           { label: "Urgent",  count: urgent, color: "#e53935" },
           { label: "Soon",    count: soon,   color: "#fb8c00" },
@@ -249,12 +291,35 @@ function Dashboard({ items }) {
         ].map(s => (
           <div key={s.label} style={{
             background: "#fff", border: `2px solid ${s.color}`, borderRadius: 12,
-            padding: "16px 24px", minWidth: 140,
+            padding: "16px 24px", minWidth: 140, boxShadow: "0 2px 4px rgba(0,0,0,0.05)"
           }}>
             <div style={{ fontSize: 32, fontWeight: 700, color: s.color }}>{s.count}</div>
             <div style={{ color: "#555" }}>{s.label} items</div>
           </div>
         ))}
+      </div>
+
+      {/* Charts */}
+      <div style={{ display: "flex", gap: 20, flexWrap: "wrap" }}>
+        {/* Pie Chart */}
+        <div style={{ flex: 1, minWidth: 300, background: "#fff", padding: 24, borderRadius: 12, border: "1px solid #ddd", height: 400, boxShadow: "0 2px 4px rgba(0,0,0,0.05)" }}>
+          <h3 style={{ marginTop: 0, textAlign: "center", color: "#333" }}>Expiry Status</h3>
+          {items.length > 0 ? (
+            <Pie data={pieData} options={pieOptions} />
+          ) : (
+            <p style={{ textAlign: "center", color: "#888", marginTop: 100 }}>Add items to see chart</p>
+          )}
+        </div>
+
+        {/* Bar Chart */}
+        <div style={{ flex: 1, minWidth: 300, background: "#fff", padding: 24, borderRadius: 12, border: "1px solid #ddd", height: 400, boxShadow: "0 2px 4px rgba(0,0,0,0.05)" }}>
+          <h3 style={{ marginTop: 0, textAlign: "center", color: "#333" }}>Top Stock Quantities</h3>
+          {items.length > 0 ? (
+            <Bar data={barData} options={barOptions} />
+          ) : (
+            <p style={{ textAlign: "center", color: "#888", marginTop: 100 }}>Add items to see chart</p>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -291,8 +356,8 @@ export default function App() {
   };
 
   const deleteItem = async (id) => {
-    if (!window.confirm("Delete this item?")) return;
-    await axios.delete(`${API}/groceries/${id}`);
+    if (!window.confirm("Mark this item as 'Out of Stock'?")) return;
+    await axios.put(`${API}/groceries/${id}/empty`); 
     await loadItems();
   };
 
