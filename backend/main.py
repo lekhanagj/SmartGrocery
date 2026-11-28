@@ -6,6 +6,7 @@ import httpx
 from datetime import date, timedelta
 from typing import Optional
 import models
+import json
 from database import SessionLocal, engine
 
 models.Base.metadata.create_all(bind=engine)
@@ -88,12 +89,11 @@ def delete_grocery(item_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"deleted": item_id}
 
-# ---------- AI Chat (Ollama + Qwen2.5 7B) ----------
+# ---------- AI Chat (Ollama + Qwen2.5) ----------
 OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "qwen2.5:3b-instruct"
+OLLAMA_MODEL = "qwen2.5:3b-instruct" # Kept your 3B model choice!
 
 def build_inventory_context(db: Session) -> str:
-    """Turn the real DB into a compact text block the LLM can reason over."""
     items = db.query(models.Grocery).all()
     if not items:
         return "The pantry is currently empty."
@@ -107,7 +107,6 @@ def build_inventory_context(db: Session) -> str:
     return "\n".join(lines)
 
 def get_expiring_items(db: Session, within_days: int = 5) -> list:
-    """Deterministic: Python decides which items are expiring. No LLM involved."""
     threshold = date.today() + timedelta(days=within_days)
     items = (
         db.query(models.Grocery)
@@ -145,17 +144,25 @@ You MUST answer using ONLY the inventory data below. Do not invent items.
 FULL INVENTORY:
 {inventory}
 
-ITEMS EXPIRING WITHIN 5 DAYS (already determined by the system — do NOT re-list these, they are shown separately to the user):
+ITEMS EXPIRING WITHIN 5 DAYS:
 {expiring_text}
 
 USER QUESTION: {req.message}
 
 Rules for your answer:
-- Answer in 3-6 short sentences.
-- Do NOT re-list the expiring items — they are already displayed in a table above your answer.
-- Focus on cooking suggestions and practical advice.
-- If the user asks about an item that is NOT in the inventory, say so directly.
-- If the pantry is empty, say so directly.
+1. Answer in 3-6 short sentences.
+2. Do NOT re-list the expiring items — they are already displayed in a table.
+3. Focus on cooking suggestions and practical advice.
+4. You MUST return a JSON object with two keys: "suggestion" (your text response) and "consumed_items" (a list of items and quantities needed for the recipe). If no recipe is suggested, "consumed_items" should be [].
+
+Example JSON format:
+{{
+  "suggestion": "You can make a spinach omelet using 2 eggs and 100g of spinach.",
+  "consumed_items": [
+    {{"name": "Eggs", "quantity": 2}},
+    {{"name": "Spinach", "quantity": 100}}
+  ]
+}}
 """
 
     try:
@@ -168,14 +175,56 @@ Rules for your answer:
                     "stream": False,
                 },
             )
-        resp.raise_for_status()
+            # Fixed the indentation here
+            resp.raise_for_status()
+            
         data = resp.json()
+        raw_response = data.get("response", "").strip()
+        
+        if raw_response.startswith("```json"):
+            raw_response = raw_response[7:-3].strip()
+        elif raw_response.startswith("```"):
+            raw_response = raw_response[3:-3].strip()
+
+        try:
+            parsed = json.loads(raw_response)
+            suggestion = parsed.get("suggestion", raw_response)
+            consumed = parsed.get("consumed_items", [])
+        except json.JSONDecodeError:
+            suggestion = raw_response
+            consumed = []
+
         return {
             "expiring_items": expiring,
-            "ai_suggestion": data.get("response", "").strip(),
+            "ai_suggestion": suggestion,
+            "consumed_items": consumed,
             "model": OLLAMA_MODEL,
         }
     except httpx.TimeoutException:
         raise HTTPException(status_code=504, detail="Ollama timed out (try a shorter question).")
     except httpx.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Ollama error: {e}")
+
+# ---------- Consume Endpoint ----------
+class ConsumeItem(BaseModel):
+    name: str
+    quantity: float
+
+class ConsumeRequest(BaseModel):
+    items: list[ConsumeItem]
+
+@app.post("/groceries/consume/")
+def consume_groceries(req: ConsumeRequest, db: Session = Depends(get_db)):
+    updated_items = []
+    for req_item in req.items:
+        db_item = db.query(models.Grocery).filter(
+            models.Grocery.name.ilike(f"%{req_item.name}%")
+        ).first()
+        
+        if db_item:
+            new_qty = max(0.0, db_item.quantity - req_item.quantity)
+            db_item.quantity = new_qty
+            updated_items.append({"name": db_item.name, "new_quantity": new_qty})
+            
+    db.commit()
+    return {"status": "success", "updated": updated_items}

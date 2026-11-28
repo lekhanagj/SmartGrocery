@@ -79,7 +79,8 @@ function InventoryPage({ items, onDelete, onAdd, form, setForm }) {
 function ChatPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  const [thread, setThread] = useState([]); // { role, text, expiring? }
+  // Fixed duplicate state declaration from your file
+  const [thread, setThread] = useState([]); // { role, text, expiring?, consumed? }
 
   const send = async (e) => {
     e?.preventDefault();
@@ -94,11 +95,24 @@ function ChatPage() {
         role: "ai",
         text: res.data.ai_suggestion,
         expiring: res.data.expiring_items,
+        consumed: res.data.consumed_items, // Save the parsed ingredients
       }]);
     } catch (err) {
       setThread(t => [...t, { role: "ai", text: "⚠️ Error: " + (err.response?.data?.detail || err.message) }]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // NEW FUNCTION: Handles the button click
+  const consumeRecipe = async (items, index) => {
+    try {
+      await axios.post(`${API}/groceries/consume/`, { items: items });
+      alert("✅ Inventory updated! You can check the Inventory tab.");
+      // Remove the consumed items list so the button disappears (prevents double-clicking)
+      setThread(t => t.map((msg, i) => i === index ? { ...msg, consumed: [] } : msg));
+    } catch (err) {
+      alert("Error updating inventory: " + err.message);
     }
   };
 
@@ -141,7 +155,23 @@ function ChatPage() {
                   <hr style={{ margin: "8px 0", border: "none", borderTop: "1px dashed #ccc" }} />
                 </div>
               )}
+              
+              {/* The AI text */}
               <div style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>
+
+              {/* The "I Made This" Button */}
+              {m.role === "ai" && m.consumed && m.consumed.length > 0 && (
+                <button 
+                  onClick={() => consumeRecipe(m.consumed, i)}
+                  style={{
+                    marginTop: 12, padding: "8px 16px", background: "#2e7d32", 
+                    color: "white", border: "none", borderRadius: 6, cursor: "pointer", fontWeight: "bold"
+                  }}
+                >
+                  ✅ I Made This
+                </button>
+              )}
+              
             </div>
           </div>
         ))}
