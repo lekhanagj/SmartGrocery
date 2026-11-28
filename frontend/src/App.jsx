@@ -30,11 +30,11 @@ function StatusBadge({ status }) {
 function InventoryPage({ items, onDelete, onAdd, form, setForm }) {
   return (
     <div>
-      <h2>📦 Inventory</h2>
+      <h2 style={{ textAlign: "left" }}>📦 Update Inventory</h2>
       <form onSubmit={onAdd} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
         <input required placeholder="Name" value={form.name}
           onChange={e => setForm({ ...form, name: e.target.value })} />
-        <input required type="number" step="0.1" placeholder="Qty" value={form.quantity}
+        <input required type="number" step="1" placeholder="Qty" value={form.quantity}
           onChange={e => setForm({ ...form, quantity: e.target.value })} style={{ width: 80 }} />
         <input placeholder="Unit" value={form.unit}
           onChange={e => setForm({ ...form, unit: e.target.value })} style={{ width: 70 }} />
@@ -378,8 +378,7 @@ export default function App() {
             </button>
           ))}
         </nav>
-        <span style={{ marginLeft: "auto", color: "#888", fontSize: 12 }}>AI: qwen2.5:3b-instruct</span>
-      </header>
+        </header>
 
       {page === "inventory" && (
         <InventoryPage items={items} onDelete={deleteItem} onAdd={addItem} form={form} setForm={setForm} />
