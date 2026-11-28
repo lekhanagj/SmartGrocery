@@ -131,6 +131,63 @@ git add .
 git commit -m "docs: add logging instructions to README"
 git push
 ```
+Here is the exact block to add to your `README.md`. It covers both the backend and frontend start/stop commands, including the multi-terminal tip so anyone reading it understands why Vite holds the terminal.
+
+Paste this right above the `## License` section (below the logs section we just added):
+
+
+## Start & Stop Commands
+
+To run the full application, you need **two separate terminals** (one for the backend, one for the frontend). 
+
+### 1. Backend (FastAPI)
+Open a terminal, navigate to the `backend` folder, and run:
+
+**To Start:**
+```powershell
+cd backend
+venv\Scripts\activate
+.\start.ps1
+```
+*(This runs Uvicorn in the background and logs output to `backend\logs\`.)*
+
+**To Stop:**
+```powershell
+cd backend
+.\stop.ps1
+```
+
+---
+
+### 2. Frontend (React/Vite)
+Open a **second** terminal window (leave the backend running), navigate to the `frontend` folder, and run:
+
+**To Start:**
+```powershell
+cd frontend
+.\start.ps1
+```
+*(Note: This runs `npm run dev` in the foreground. The terminal will stay "stuck" showing Vite output—this is normal. Leave this window open. Press `Ctrl+C` to stop it, or use the stop command below in a separate terminal.)*
+
+**To Stop:**
+If you want to stop the frontend from a different terminal (or if the Vite terminal is unresponsive):
+```powershell
+cd frontend
+.\stop.ps1
+```
+
+---
+
+### Quick Port Check
+To verify both servers are running correctly, open a third terminal and run:
+```powershell
+Get-NetTCPConnection -LocalPort 5173, 8000 -State Listen | Select-Object LocalPort, OwningProcess
+```
+- `5173` = React Frontend
+- `8000` = FastAPI Backend
+
+Also to run fronte end on background
+Start-Process powershell -ArgumentList "-NoExit", "-Command", "npm run dev"
 
 ## License
 
