@@ -90,7 +90,7 @@ def delete_grocery(item_id: int, db: Session = Depends(get_db)):
 
 # ---------- AI Chat (Ollama + Qwen2.5 7B) ----------
 OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "qwen2.5:7b-instruct"
+OLLAMA_MODEL = "qwen2.5:3b-instruct"
 
 def build_inventory_context(db: Session) -> str:
     """Turn the real DB into a compact text block the LLM can reason over."""
