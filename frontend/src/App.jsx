@@ -26,8 +26,6 @@ function InventoryPage({ items, onDelete, onAdd, form, setForm }) {
   return (
     <div>
       <h2>📦 Inventory</h2>
-
-      {/* Add item form */}
       <form onSubmit={onAdd} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
         <input required placeholder="Name" value={form.name}
           onChange={e => setForm({ ...form, name: e.target.value })} />
@@ -39,8 +37,6 @@ function InventoryPage({ items, onDelete, onAdd, form, setForm }) {
           onChange={e => setForm({ ...form, expiry_date: e.target.value })} />
         <button type="submit">+ Add</button>
       </form>
-
-      {/* Table */}
       <table style={{ width: "100%", borderCollapse: "collapse" }}>
         <thead>
           <tr style={{ background: "#f5f5f5", textAlign: "left" }}>
@@ -79,8 +75,7 @@ function InventoryPage({ items, onDelete, onAdd, form, setForm }) {
 function ChatPage() {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  // Fixed duplicate state declaration from your file
-  const [thread, setThread] = useState([]); // { role, text, expiring?, consumed? }
+  const [thread, setThread] = useState([]);
 
   const send = async (e) => {
     e?.preventDefault();
@@ -95,7 +90,7 @@ function ChatPage() {
         role: "ai",
         text: res.data.ai_suggestion,
         expiring: res.data.expiring_items,
-        consumed: res.data.consumed_items, // Save the parsed ingredients
+        consumed: res.data.consumed_items,
       }]);
     } catch (err) {
       setThread(t => [...t, { role: "ai", text: "⚠️ Error: " + (err.response?.data?.detail || err.message) }]);
@@ -104,12 +99,10 @@ function ChatPage() {
     }
   };
 
-  // NEW FUNCTION: Handles the button click
   const consumeRecipe = async (items, index) => {
     try {
       await axios.post(`${API}/groceries/consume/`, { items: items });
       alert("✅ Inventory updated! You can check the Inventory tab.");
-      // Remove the consumed items list so the button disappears (prevents double-clicking)
       setThread(t => t.map((msg, i) => i === index ? { ...msg, consumed: [] } : msg));
     } catch (err) {
       alert("Error updating inventory: " + err.message);
@@ -118,20 +111,16 @@ function ChatPage() {
 
   return (
     <div>
-      <h2>🤖 AI Chat</h2>
+      <h2>🤖 Smart Assistant</h2>
       <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
         {["What is expiring soon?", "What can I cook tonight?", "Do I have broccoli?"].map(q => (
           <button key={q} onClick={() => setMessage(q)} style={{ fontSize: 12 }}>{q}</button>
         ))}
       </div>
-
       <div style={{ minHeight: 300, border: "1px solid #ddd", borderRadius: 8, padding: 12, marginBottom: 12 }}>
         {thread.length === 0 && <p style={{ color: "#888" }}>Ask the AI anything about your pantry…</p>}
         {thread.map((m, i) => (
-          <div key={i} style={{
-            textAlign: m.role === "user" ? "right" : "left",
-            margin: "8px 0",
-          }}>
+          <div key={i} style={{ textAlign: m.role === "user" ? "right" : "left", margin: "8px 0" }}>
             <div style={{
               display: "inline-block",
               background: m.role === "user" ? "#d1f2d1" : "#f5f5f5",
@@ -155,11 +144,7 @@ function ChatPage() {
                   <hr style={{ margin: "8px 0", border: "none", borderTop: "1px dashed #ccc" }} />
                 </div>
               )}
-              
-              {/* The AI text */}
               <div style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>
-
-              {/* The "I Made This" Button */}
               {m.role === "ai" && m.consumed && m.consumed.length > 0 && (
                 <button 
                   onClick={() => consumeRecipe(m.consumed, i)}
@@ -171,13 +156,11 @@ function ChatPage() {
                   ✅ I Made This
                 </button>
               )}
-              
             </div>
           </div>
         ))}
         {loading && <p style={{ color: "#888", fontStyle: "italic" }}>💭 AI is thinking… (first call can take 10–20 s)</p>}
       </div>
-
       <form onSubmit={send} style={{ display: "flex", gap: 8 }}>
         <input style={{ flex: 1 }} value={message}
           onChange={e => setMessage(e.target.value)}
@@ -190,7 +173,66 @@ function ChatPage() {
   );
 }
 
-// ---- 3. DASHBOARD (stub) ----
+// ---- 3. SHOPPING LIST PAGE ----
+function ShoppingPage() {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const fetchList = async () => {
+    setLoading(true);
+    try {
+      const res = await axios.get(`${API}/ai/shopping-list/`);
+      setData(res.data);
+    } catch (err) {
+      alert("Error fetching shopping list: " + err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div>
+      <h2>🛒 Smart Shopping List</h2>
+      <p style={{ color: "#666" }}>Items that are currently out of stock or running low (quantity ≤ 1).</p>
+      <button onClick={fetchList} disabled={loading} style={{ padding: "10px 20px", marginBottom: 20, cursor: "pointer", background: "#2e7d32", color: "white", border: "none", borderRadius: 8, fontWeight: "bold" }}>
+        {loading ? "🤖 AI is generating list..." : "✨ Generate Shopping List"}
+      </button>
+      {data && (
+        <div style={{ background: "#fff", padding: 20, borderRadius: 12, border: "1px solid #ddd" }}>
+          <p style={{ fontSize: 16, fontStyle: "italic", color: "#1b5e20", marginBottom: 20 }}>
+            "{data.shopping_list}"
+          </p>
+          {data.items.length === 0 ? (
+            <p style={{ color: "#888" }}>Nothing to buy right now!</p>
+          ) : (
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr style={{ background: "#f5f5f5", textAlign: "left" }}>
+                  <th style={{ padding: 8 }}>Buy</th>
+                  <th style={{ padding: 8 }}>Item</th>
+                  <th style={{ padding: 8 }}>Current Stock</th>
+                  <th style={{ padding: 8 }}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((item, i) => (
+                  <tr key={i} style={{ borderBottom: "1px solid #eee" }}>
+                    <td style={{ padding: 8 }}><input type="checkbox" defaultChecked /></td>
+                    <td style={{ padding: 8, fontWeight: "bold" }}>{item.name}</td>
+                    <td style={{ padding: 8 }}>{item.current_quantity} {item.unit}</td>
+                    <td style={{ padding: 8 }}><StatusBadge status={item.status} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ---- 4. DASHBOARD ----
 function Dashboard({ items }) {
   const urgent = items.filter(i => i.status === "urgent").length;
   const soon = items.filter(i => i.status === "soon").length;
@@ -224,6 +266,13 @@ export default function App() {
   const [items, setItems] = useState([]);
   const [form, setForm] = useState({ name: "", quantity: "", unit: "pcs", expiry_date: "" });
 
+  const PAGE_NAMES = {
+    inventory: "Inventory",
+    chat: "Assistant",
+    shopping: "Shopping List",
+    dashboard: "Dashboard",
+  };
+
   const loadItems = async () => {
     const res = await axios.get(`${API}/groceries/`);
     setItems(res.data);
@@ -252,26 +301,26 @@ export default function App() {
       <header style={{ display: "flex", alignItems: "center", gap: 24, borderBottom: "2px solid #eee", paddingBottom: 12, marginBottom: 20 }}>
         <h1 style={{ margin: 0 }}>🛒 SmartGrocery</h1>
         <nav style={{ display: "flex", gap: 8 }}>
-          {["inventory", "chat", "dashboard"].map(p => (
+          {["inventory", "chat", "shopping", "dashboard"].map(p => (
             <button key={p} onClick={() => setPage(p)}
               style={{
                 padding: "6px 14px", borderRadius: 8, cursor: "pointer",
                 border: "1px solid #ccc",
                 background: page === p ? "#2e7d32" : "#fff",
                 color: page === p ? "#fff" : "#333",
-                textTransform: "capitalize",
               }}>
-              {p}
+              {PAGE_NAMES[p]}
             </button>
           ))}
         </nav>
-        <span style={{ marginLeft: "auto", color: "#888", fontSize: 12 }}>AI: qwen2.5:7b-instruct</span>
+        <span style={{ marginLeft: "auto", color: "#888", fontSize: 12 }}>AI: qwen2.5:3b-instruct</span>
       </header>
 
       {page === "inventory" && (
         <InventoryPage items={items} onDelete={deleteItem} onAdd={addItem} form={form} setForm={setForm} />
       )}
       {page === "chat" && <ChatPage />}
+      {page === "shopping" && <ShoppingPage />}
       {page === "dashboard" && <Dashboard items={items} />}
     </div>
   );

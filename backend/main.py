@@ -89,9 +89,33 @@ def delete_grocery(item_id: int, db: Session = Depends(get_db)):
     db.commit()
     return {"deleted": item_id}
 
+# ---------- Consume Endpoint ----------
+class ConsumeItem(BaseModel):
+    name: str
+    quantity: float
+
+class ConsumeRequest(BaseModel):
+    items: list[ConsumeItem]
+
+@app.post("/groceries/consume/")
+def consume_groceries(req: ConsumeRequest, db: Session = Depends(get_db)):
+    updated_items = []
+    for req_item in req.items:
+        db_item = db.query(models.Grocery).filter(
+            models.Grocery.name.ilike(f"%{req_item.name}%")
+        ).first()
+        
+        if db_item:
+            new_qty = max(0.0, db_item.quantity - req_item.quantity)
+            db_item.quantity = new_qty
+            updated_items.append({"name": db_item.name, "new_quantity": new_qty})
+            
+    db.commit()
+    return {"status": "success", "updated": updated_items}
+
 # ---------- AI Chat (Ollama + Qwen2.5) ----------
 OLLAMA_URL = "http://localhost:11434/api/generate"
-OLLAMA_MODEL = "qwen2.5:3b-instruct" # Kept your 3B model choice!
+OLLAMA_MODEL = "qwen2.5:3b-instruct"
 
 def build_inventory_context(db: Session) -> str:
     items = db.query(models.Grocery).all()
@@ -175,7 +199,6 @@ Example JSON format:
                     "stream": False,
                 },
             )
-            # Fixed the indentation here
             resp.raise_for_status()
             
         data = resp.json()
@@ -205,26 +228,57 @@ Example JSON format:
     except httpx.HTTPError as e:
         raise HTTPException(status_code=502, detail=f"Ollama error: {e}")
 
-# ---------- Consume Endpoint ----------
-class ConsumeItem(BaseModel):
-    name: str
-    quantity: float
+# ---------- Smart Shopping List ----------
+@app.get("/ai/shopping-list/")
+async def generate_shopping_list(db: Session = Depends(get_db)):
+    low_stock_items = db.query(models.Grocery).filter(models.Grocery.quantity <= 1.0).all()
+    
+    if not low_stock_items:
+        return {
+            "shopping_list": "You are fully stocked! Nothing to buy right now.",
+            "items": []
+        }
 
-class ConsumeRequest(BaseModel):
-    items: list[ConsumeItem]
+    items_text = "\n".join([f"- {i.name} (currently {i.quantity} {i.unit})" for i in low_stock_items])
 
-@app.post("/groceries/consume/")
-def consume_groceries(req: ConsumeRequest, db: Session = Depends(get_db)):
-    updated_items = []
-    for req_item in req.items:
-        db_item = db.query(models.Grocery).filter(
-            models.Grocery.name.ilike(f"%{req_item.name}%")
-        ).first()
-        
-        if db_item:
-            new_qty = max(0.0, db_item.quantity - req_item.quantity)
-            db_item.quantity = new_qty
-            updated_items.append({"name": db_item.name, "new_quantity": new_qty})
+    prompt = f"""You are SmartGrocery, a helpful pantry assistant.
+The user needs to go grocery shopping. Here are the items that are currently out of stock or running very low:
+{items_text}
+
+Write a short, encouraging 2-sentence message to the user about their shopping list.
+Return ONLY a raw JSON object with one key: "message".
+Example:
+{{"message": "Looks like you're almost out of milk! Grab some on your next trip to the store."}}
+"""
+
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(
+                OLLAMA_URL,
+                json={"model": OLLAMA_MODEL, "prompt": prompt, "stream": False},
+            )
+            resp.raise_for_status()
             
-    db.commit()
-    return {"status": "success", "updated": updated_items}
+        data = resp.json()
+        raw_response = data.get("response", "").strip()
+        
+        if raw_response.startswith("```json"):
+            raw_response = raw_response[7:-3].strip()
+        elif raw_response.startswith("```"):
+            raw_response = raw_response[3:-3].strip()
+
+        try:
+            parsed = json.loads(raw_response)
+            ai_message = parsed.get("message", "Here is your shopping list.")
+        except json.JSONDecodeError:
+            ai_message = "Here is your shopping list based on your current inventory."
+
+        return {
+            "shopping_list": ai_message,
+            "items": [
+                {"name": i.name, "current_quantity": i.quantity, "unit": i.unit, "status": classify_expiry(i.expiry_date)}
+                for i in low_stock_items
+            ]
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
