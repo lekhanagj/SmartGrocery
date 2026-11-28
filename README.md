@@ -87,6 +87,49 @@ SmartGrocery/
 +-- frontend/
     +-- src/App.jsx        # Entire UI (Inventory / Chat / Dashboard)
     +-- package.json
+
+## Viewing Logs
+
+To debug issues or monitor the application, here is where you can find the logs for each component:
+
+### Backend Logs
+Because the backend is started via `start.ps1`, its output is automatically saved to the `logs/` folder.
+
+To view the most recent backend activity (e.g., API requests, errors, AI timeouts), run this from the project root:
+```powershell
+Get-Content .\backend\logs\*.log -Tail 20
+```
+
+To watch the logs live in real-time while you click around the app, use the `-Wait` flag:
+```powershell
+Get-Content .\backend\logs\*.log -Wait -Tail 5
+```
+
+### Frontend Logs
+The frontend (React/Vite) does not write to a file by default. To see frontend logs:
+1. Ensure the frontend is running in a terminal via `.\start.ps1` (inside the `frontend` folder).
+2. Look at the terminal window for compilation errors or warnings.
+3. For browser-specific errors (like CORS or failed network requests), press **F12** in your browser to open Developer Tools and check the **Console** or **Network** tabs.
+
+### Check Running Ports
+If you need to verify that both servers are currently running, open PowerShell and run:
+```powershell
+Get-NetTCPConnection -LocalPort 5173, 8000 -State Listen | Select-Object LocalPort, OwningProcess
+```
+- Port `5173` is the React frontend.
+- Port `8000` is the FastAPI backend.
+```
+
+---
+
+### 3. Save and Push
+
+Once you save the file, run your standard 3 commands to push the update to GitHub:
+
+```powershell
+git add .
+git commit -m "docs: add logging instructions to README"
+git push
 ```
 
 ## License
