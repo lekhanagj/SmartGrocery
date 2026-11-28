@@ -1,0 +1,252 @@
+import { useState, useEffect } from "react";
+import axios from "axios";
+
+const API = "http://127.0.0.1:8000";
+
+// ---- status → colour map ----
+const STATUS_STYLE = {
+  urgent:  { bg: "#fde2e1", border: "#e53935", text: "#b71c1c", label: "🔴 URGENT"  },
+  soon:    { bg: "#fff3e0", border: "#fb8c00", text: "#e65100", label: "🟠 SOON"    },
+  fresh:   { bg: "#e8f5e9", border: "#43a047", text: "#1b5e20", label: "🟢 FRESH"   },
+  expired: { bg: "#eceff1", border: "#546e7a", text: "#263238", label: "⚫ EXPIRED" },
+};
+
+function StatusBadge({ status }) {
+  const s = STATUS_STYLE[status] || STATUS_STYLE.fresh;
+  return (
+    <span style={{
+      background: s.bg, color: s.text, border: `1px solid ${s.border}`,
+      padding: "2px 8px", borderRadius: 10, fontSize: 12, fontWeight: 600,
+    }}>{s.label}</span>
+  );
+}
+
+// ---- 1. INVENTORY PAGE ----
+function InventoryPage({ items, onDelete, onAdd, form, setForm }) {
+  return (
+    <div>
+      <h2>📦 Inventory</h2>
+
+      {/* Add item form */}
+      <form onSubmit={onAdd} style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 16 }}>
+        <input required placeholder="Name" value={form.name}
+          onChange={e => setForm({ ...form, name: e.target.value })} />
+        <input required type="number" step="0.1" placeholder="Qty" value={form.quantity}
+          onChange={e => setForm({ ...form, quantity: e.target.value })} style={{ width: 80 }} />
+        <input placeholder="Unit" value={form.unit}
+          onChange={e => setForm({ ...form, unit: e.target.value })} style={{ width: 70 }} />
+        <input required type="date" value={form.expiry_date}
+          onChange={e => setForm({ ...form, expiry_date: e.target.value })} />
+        <button type="submit">+ Add</button>
+      </form>
+
+      {/* Table */}
+      <table style={{ width: "100%", borderCollapse: "collapse" }}>
+        <thead>
+          <tr style={{ background: "#f5f5f5", textAlign: "left" }}>
+            <th style={th}>Name</th><th style={th}>Qty</th><th style={th}>Unit</th>
+            <th style={th}>Expiry</th><th style={th}>Status</th><th style={th}></th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.length === 0 && (
+            <tr><td colSpan={6} style={{ padding: 16, textAlign: "center", color: "#888" }}>
+              No items yet — add one above.
+            </td></tr>
+          )}
+          {items.map(i => (
+            <tr key={i.id} style={{ borderBottom: "1px solid #eee" }}>
+              <td style={td}>{i.name}</td>
+              <td style={td}>{i.quantity}</td>
+              <td style={td}>{i.unit}</td>
+              <td style={td}>{i.expiry_date}</td>
+              <td style={td}><StatusBadge status={i.status} /></td>
+              <td style={td}>
+                <button onClick={() => onDelete(i.id)}
+                  style={{ color: "#c62828", background: "none", border: "none", cursor: "pointer" }}>
+                  🗑
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+// ---- 2. CHAT PAGE ----
+function ChatPage() {
+  const [message, setMessage] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [thread, setThread] = useState([]); // { role, text, expiring? }
+
+  const send = async (e) => {
+    e?.preventDefault();
+    if (!message.trim() || loading) return;
+    const userMsg = message.trim();
+    setMessage("");
+    setThread(t => [...t, { role: "user", text: userMsg }]);
+    setLoading(true);
+    try {
+      const res = await axios.post(`${API}/ai/chat/`, { message: userMsg }, { timeout: 120000 });
+      setThread(t => [...t, {
+        role: "ai",
+        text: res.data.ai_suggestion,
+        expiring: res.data.expiring_items,
+      }]);
+    } catch (err) {
+      setThread(t => [...t, { role: "ai", text: "⚠️ Error: " + (err.response?.data?.detail || err.message) }]);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div>
+      <h2>🤖 AI Chat</h2>
+      <div style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
+        {["What is expiring soon?", "What can I cook tonight?", "Do I have broccoli?"].map(q => (
+          <button key={q} onClick={() => setMessage(q)} style={{ fontSize: 12 }}>{q}</button>
+        ))}
+      </div>
+
+      <div style={{ minHeight: 300, border: "1px solid #ddd", borderRadius: 8, padding: 12, marginBottom: 12 }}>
+        {thread.length === 0 && <p style={{ color: "#888" }}>Ask the AI anything about your pantry…</p>}
+        {thread.map((m, i) => (
+          <div key={i} style={{
+            textAlign: m.role === "user" ? "right" : "left",
+            margin: "8px 0",
+          }}>
+            <div style={{
+              display: "inline-block",
+              background: m.role === "user" ? "#d1f2d1" : "#f5f5f5",
+              padding: 10, borderRadius: 8, maxWidth: "80%", textAlign: "left",
+            }}>
+              {m.role === "ai" && m.expiring && m.expiring.length > 0 && (
+                <div style={{ marginBottom: 8, fontSize: 12 }}>
+                  <strong>Expiring items:</strong>
+                  <table style={{ borderCollapse: "collapse", marginTop: 4 }}>
+                    <tbody>
+                      {m.expiring.map((e, j) => (
+                        <tr key={j}>
+                          <td style={{ paddingRight: 8 }}>{e.name}</td>
+                          <td style={{ paddingRight: 8 }}>{e.quantity}{e.unit}</td>
+                          <td style={{ paddingRight: 8 }}>{e.expiry_date}</td>
+                          <td><StatusBadge status={e.status} /></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <hr style={{ margin: "8px 0", border: "none", borderTop: "1px dashed #ccc" }} />
+                </div>
+              )}
+              <div style={{ whiteSpace: "pre-wrap" }}>{m.text}</div>
+            </div>
+          </div>
+        ))}
+        {loading && <p style={{ color: "#888", fontStyle: "italic" }}>💭 AI is thinking… (first call can take 10–20 s)</p>}
+      </div>
+
+      <form onSubmit={send} style={{ display: "flex", gap: 8 }}>
+        <input style={{ flex: 1 }} value={message}
+          onChange={e => setMessage(e.target.value)}
+          placeholder="e.g. What can I cook with spinach and eggs?" />
+        <button type="submit" disabled={loading || !message.trim()}>
+          {loading ? "…" : "Send ➤"}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+// ---- 3. DASHBOARD (stub) ----
+function Dashboard({ items }) {
+  const urgent = items.filter(i => i.status === "urgent").length;
+  const soon = items.filter(i => i.status === "soon").length;
+  const fresh = items.filter(i => i.status === "fresh").length;
+  return (
+    <div>
+      <h2>📊 Dashboard</h2>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+        {[
+          { label: "Urgent",  count: urgent, color: "#e53935" },
+          { label: "Soon",    count: soon,   color: "#fb8c00" },
+          { label: "Fresh",   count: fresh,  color: "#43a047" },
+          { label: "Total",   count: items.length, color: "#1e88e5" },
+        ].map(s => (
+          <div key={s.label} style={{
+            background: "#fff", border: `2px solid ${s.color}`, borderRadius: 12,
+            padding: "16px 24px", minWidth: 140,
+          }}>
+            <div style={{ fontSize: 32, fontWeight: 700, color: s.color }}>{s.count}</div>
+            <div style={{ color: "#555" }}>{s.label} items</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ---- MAIN APP ----
+export default function App() {
+  const [page, setPage] = useState("inventory");
+  const [items, setItems] = useState([]);
+  const [form, setForm] = useState({ name: "", quantity: "", unit: "pcs", expiry_date: "" });
+
+  const loadItems = async () => {
+    const res = await axios.get(`${API}/groceries/`);
+    setItems(res.data);
+  };
+
+  useEffect(() => { loadItems(); }, []);
+
+  const addItem = async (e) => {
+    e.preventDefault();
+    await axios.post(`${API}/groceries/`, {
+      ...form,
+      quantity: parseFloat(form.quantity),
+    });
+    setForm({ name: "", quantity: "", unit: "pcs", expiry_date: "" });
+    await loadItems();
+  };
+
+  const deleteItem = async (id) => {
+    if (!window.confirm("Delete this item?")) return;
+    await axios.delete(`${API}/groceries/${id}`);
+    await loadItems();
+  };
+
+  return (
+    <div style={{ fontFamily: "system-ui, sans-serif", maxWidth: 1000, margin: "0 auto", padding: 20 }}>
+      <header style={{ display: "flex", alignItems: "center", gap: 24, borderBottom: "2px solid #eee", paddingBottom: 12, marginBottom: 20 }}>
+        <h1 style={{ margin: 0 }}>🛒 SmartGrocery</h1>
+        <nav style={{ display: "flex", gap: 8 }}>
+          {["inventory", "chat", "dashboard"].map(p => (
+            <button key={p} onClick={() => setPage(p)}
+              style={{
+                padding: "6px 14px", borderRadius: 8, cursor: "pointer",
+                border: "1px solid #ccc",
+                background: page === p ? "#2e7d32" : "#fff",
+                color: page === p ? "#fff" : "#333",
+                textTransform: "capitalize",
+              }}>
+              {p}
+            </button>
+          ))}
+        </nav>
+        <span style={{ marginLeft: "auto", color: "#888", fontSize: 12 }}>AI: qwen2.5:7b-instruct</span>
+      </header>
+
+      {page === "inventory" && (
+        <InventoryPage items={items} onDelete={deleteItem} onAdd={addItem} form={form} setForm={setForm} />
+      )}
+      {page === "chat" && <ChatPage />}
+      {page === "dashboard" && <Dashboard items={items} />}
+    </div>
+  );
+}
+
+// ---- shared cell styles ----
+const th = { padding: 8 };
+const td = { padding: 8 };
